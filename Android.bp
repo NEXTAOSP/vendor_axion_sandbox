@@ -1,0 +1,9 @@
+//
+// Copyright (C) 2025-2026 AxionOS Project
+// Ported to NEXTAOSP (Android 17)
+// SPDX-License-Identifier: Apache-2.0
+//
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
