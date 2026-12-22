@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pin_title_create">创建 PIN 码</string>
+    <string name="pin_title_confirm">确认 PIN 码</string>
+    <string name="pin_title_enter">输入 PIN 码</string>
+    <string name="pin_prompt_create">请设置 4 位数字 PIN 码</string>
+    <string name="pin_prompt_confirm">请再次输入 PIN 码</string>
+    <string name="pin_prompt_unlock">输入 PIN 码以解锁隐私应用</string>
+    <string name="pin_error_mismatch">两次输入的 PIN 码不一致，请重试或返回。</string>
+    <string name="pin_error_incorrect">PIN 码错误</string>
+    <string name="action_biometric_unlock">生物识别解锁</string>
+    <string name="action_backspace">退格</string>
+    <string name="action_forgot_password">忘记密码？</string>
+
+    <string name="password_title_create">创建密码</string>
+    <string name="password_title_confirm">确认密码</string>
+    <string name="password_title_enter">输入密码</string>
+    <string name="password_prompt_create">请设置安全密码</string>
+    <string name="password_prompt_confirm">请再次输入密码</string>
+    <string name="password_prompt_unlock">输入密码以解锁隐私应用</string>
+    <string name="password_error_mismatch">两次输入的密码不一致，请重试或返回。</string>
+    <string name="password_error_incorrect">密码错误</string>
+    <string name="password_label">密码</string>
+    <string name="password_placeholder">请输入密码</string>
+    <string name="action_continue">继续</string>
+    <string name="action_set_password">设置密码</string>
+    <string name="action_show_password">显示</string>
+    <string name="action_hide_password">隐藏</string>
+
+    <string name="pattern_title_create">绘制图案</string>
+    <string name="pattern_title_confirm">确认图案</string>
+    <string name="pattern_title_enter">绘制解锁图案</string>
+    <string name="pattern_prompt_create">至少连接 4 个点</string>
+    <string name="pattern_prompt_confirm">请再次绘制图案</string>
+    <string name="pattern_prompt_unlock">绘制图案以解锁隐私应用</string>
+    <string name="pattern_error_mismatch">两次绘制的图案不一致</string>
+    <string name="pattern_error_incorrect">图案错误</string>
+    <string name="pattern_error_too_short">至少连接 4 个点</string>
+</resources>
