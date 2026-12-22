@@ -38,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class AppLockService {
     public static final String SANDBOX_PACKAGE = "com.android.axion.sandbox";
+    private static final String SANDBOX_ACTIVITY = "com.android.axion.sandbox.AuthenticateActivity";
     public static final String APPLOCKER_PACKAGE = "com.android.applocker";
     private static final String APPLOCKER_ACTIVITY = "com.android.applocker.AuthenticateActivity";
 
@@ -108,7 +109,7 @@ public class AppLockService {
     public void setKeyguardDone(boolean done) {
         mKeyguardDone = done;
         if (!done && mRepository.getLockBehavior() == LOCK_BEHAVIOR_ON_SCREEN_OFF) {
-            clearUnlockedApp();
+            lockAllSessionsAndNotify();
         }
     }
 
@@ -326,6 +327,9 @@ public class AppLockService {
     }
 
     private String getResultPackageName(ActivityRecord r, Intent data) {
+        if (r.resultTo != null && !TextUtils.isEmpty(r.resultTo.packageName)) {
+            return r.resultTo.packageName;
+        }
         if (data != null) {
             String pkg = data.getStringExtra(EXTRA_LOCKED_PACKAGE);
             if (!TextUtils.isEmpty(pkg)) return pkg;
@@ -334,13 +338,17 @@ public class AppLockService {
     }
 
     private int getResultUserId(ActivityRecord r, Intent data, String packageName) {
+        if (r.resultTo != null && TextUtils.equals(r.resultTo.packageName, packageName)) {
+            return r.resultTo.mUserId;
+        }
         if (data != null) {
             if (data.hasExtra(EXTRA_USER_ID)) {
                 return data.getIntExtra(EXTRA_USER_ID, r.mUserId);
             }
             int uid = data.getIntExtra(EXTRA_LOCKED_UID, -1);
             if (uid >= 0) {
-                return UserHandle.getUserId(uid);
+                return uid >= Process.FIRST_APPLICATION_UID || uid == Process.SYSTEM_UID
+                        ? UserHandle.getUserId(uid) : uid;
             }
         }
         if (r.intent != null) {
@@ -349,7 +357,8 @@ public class AppLockService {
             }
             int uid = r.intent.getIntExtra(EXTRA_LOCKED_UID, -1);
             if (uid >= 0) {
-                return UserHandle.getUserId(uid);
+                return uid >= Process.FIRST_APPLICATION_UID || uid == Process.SYSTEM_UID
+                        ? UserHandle.getUserId(uid) : uid;
             }
         }
         return r.mUserId;
@@ -463,16 +472,40 @@ public class AppLockService {
     }
 
     public void onAppDied(String packageName, int userId) {
+        if (SANDBOX_PACKAGE.equals(packageName) || APPLOCKER_PACKAGE.equals(packageName)) {
+            mPendingUnlocks.clear();
+            mPendingTargets.clear();
+            return;
+        }
         if (mRepository.getLockBehavior() == LOCK_BEHAVIOR_ON_KILL) {
             markSessionLocked(packageName, userId);
         }
     }
 
     public boolean isTopAppLocked(ActivityManager.RecentTaskInfo rti, int topUserId) {
-        if (!mRepository.isCheckRecentTasks() || rti == null || rti.baseActivity == null || !hasLockedPackages()) {
+        if (rti == null) return false;
+        rti.isTopAppLocked = false;
+        if (!hasLockedPackages()) {
             return false;
         }
-        return isAppLocked(rti.baseActivity.getPackageName(), topUserId, rti.baseActivity);
+        ComponentName component = rti.baseIntent != null ? rti.baseIntent.getComponent() : rti.baseActivity;
+        if (component == null) {
+            return false;
+        }
+        if (isAuthActivity(component)) {
+            rti.isTopAppLocked = true;
+            return true;
+        }
+        String packageName = component.getPackageName();
+        int userId = topUserId >= Process.FIRST_APPLICATION_UID || topUserId == Process.SYSTEM_UID
+                ? UserHandle.getUserId(topUserId) : topUserId;
+        if (mRepository.isAppLocked(packageName, userId)) {
+            boolean locked = !(mRepository.getLockBehavior() == LOCK_BEHAVIOR_ON_LEAVE
+                    && mUnlockedApps.contains(sessionKey(userId, packageName)));
+            rti.isTopAppLocked = locked;
+            return locked;
+        }
+        return false;
     }
 
     public void getRecentTasksCheck(int callingUid, int userId) {
@@ -483,9 +516,11 @@ public class AppLockService {
     }
 
     public void clearUnlockedApp() {
-        mUnlockedApps.clear();
-        mUnlockTimestamps.clear();
-        clearAllTimeouts();
+        if (mRepository.getLockBehavior() != LOCK_BEHAVIOR_ON_LEAVE || mUnlockedApps.isEmpty()) {
+            return;
+        }
+        lockAllSessionsAndNotify();
+        lockVisibleMultiWindowApps(mAtms.mWindowManager.getDefaultDisplayContentLocked());
     }
 
     public void clearUnlockedApp(ActivityRecord r) {
@@ -511,7 +546,7 @@ public class AppLockService {
     public void removeTask(Task task, String reason) {
         if (task == null || !hasLockedPackages()) return;
         String pkg = task.getBasePackageName();
-        if (pkg != null && isAppLocked(pkg, task.mUserId)) {
+        if (pkg != null && mRepository.isAppLocked(pkg, task.mUserId)) {
             markSessionLocked(pkg, task.mUserId);
         }
     }
@@ -531,16 +566,19 @@ public class AppLockService {
 
     public boolean isSandboxActivity(ComponentName componentName) {
         if (componentName == null) return false;
-        return SANDBOX_PACKAGE.equals(componentName.getPackageName());
+        return SANDBOX_PACKAGE.equals(componentName.getPackageName())
+                && SANDBOX_ACTIVITY.equals(componentName.getClassName());
     }
 
     public boolean isAppLockerActivity(ComponentName componentName) {
         if (componentName == null) return false;
-        return APPLOCKER_PACKAGE.equals(componentName.getPackageName());
+        return isSandboxActivity(componentName)
+                || (APPLOCKER_PACKAGE.equals(componentName.getPackageName())
+                    && APPLOCKER_ACTIVITY.equals(componentName.getClassName()));
     }
 
     public boolean isAuthActivity(ComponentName componentName) {
-        return isSandboxActivity(componentName) || isAppLockerActivity(componentName);
+        return isAppLockerActivity(componentName);
     }
 
     public void registerAppLockStateListener(IAppLockStateListener listener) {
@@ -728,7 +766,9 @@ public class AppLockService {
 
     private int getUserIdFromLockedUidExtra(Intent intent) {
         int uid = intent.getIntExtra(EXTRA_LOCKED_UID, -1);
-        return uid >= 0 ? UserHandle.getUserId(uid) : UserHandle.USER_SYSTEM;
+        if (uid < 0) return UserHandle.USER_SYSTEM;
+        return uid >= Process.FIRST_APPLICATION_UID || uid == Process.SYSTEM_UID
+                ? UserHandle.getUserId(uid) : uid;
     }
 
     private boolean isLivePendingTarget(ActivityRecord target, String pendingKey) {
@@ -823,29 +863,29 @@ public class AppLockService {
 
     private Intent getConfirmIntent() {
         if (mConfirmIntent == null) {
-            Intent appLockerIntent = new Intent("com.android.applocker.action.SYSTEM_UNLOCK");
-            appLockerIntent.setClassName(APPLOCKER_PACKAGE, APPLOCKER_ACTIVITY);
-            appLockerIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            Intent sandboxIntent = new Intent(ACTION_SYSTEM_UNLOCK);
+            sandboxIntent.setClassName(SANDBOX_PACKAGE, SANDBOX_ACTIVITY);
+            sandboxIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
 
             PackageManager pm = (mContext != null) ? mContext.getPackageManager() : null;
             if (pm != null) {
                 try {
-                    if (pm.resolveActivity(appLockerIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
-                        mConfirmIntent = appLockerIntent;
+                    if (pm.resolveActivity(sandboxIntent, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                        mConfirmIntent = sandboxIntent;
                         return mConfirmIntent;
                     }
                 } catch (Exception ignored) {
                 }
             }
 
-            Intent sandboxIntent = new Intent(ACTION_SYSTEM_UNLOCK);
-            sandboxIntent.setClassName(SANDBOX_PACKAGE, "com.android.axion.sandbox.AuthenticateActivity");
-            sandboxIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            Intent appLockerIntent = new Intent("com.android.applocker.action.SYSTEM_UNLOCK");
+            appLockerIntent.setClassName(APPLOCKER_PACKAGE, APPLOCKER_ACTIVITY);
+            appLockerIntent.addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
 
             if (pm != null) {
                 mConfirmIntent = sandboxIntent;
             }
-            return (pm != null) ? sandboxIntent : appLockerIntent;
+            return sandboxIntent;
         }
         return mConfirmIntent;
     }
